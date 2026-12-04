@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RehabBuddy — Exercise Video Manager (Backend)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f7f9f8;
+      color: #111c16;
+      padding: 32px 16px;
+    }
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      display: grid;
+      gap: 24px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand {
+      font-size: 22px;
+      font-weight: 700;
+      color: #146c43;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: #6b7280;
+      margin-top: 4px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5eae7;
+      border-radius: 14px;
+      padding: 24px;
+    }
+    .card h2 {
+      margin: 0 0 16px 0;
+      font-size: 17px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #4b5563;
+      margin-bottom: 6px;
+    }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #d8e0db;
+      border-radius: 8px;
+      font-size: 14px;
+      background: #fff;
+      color: #111c16;
+    }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .preset-btn {
+      background: #e6f4ec;
+      color: #146c43;
+      border: 1px solid #c6e6d2;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preset-btn:hover { background: #d4ecde; }
+    .submit-btn {
+      margin-top: 16px;
+      background: #146c43;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 12px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .submit-btn:hover { background: #115c39; }
+    .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status {
+      margin-top: 12px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .status.ok { color: #146c43; }
+    .status.err { color: #b91c1c; }
+    .list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .item {
+      border: 1px solid #e5eae7;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+    }
+    .item video {
+      width: 100%;
+      height: 160px;
+      object-fit: cover;
+      background: #111c16;
+    }
+    .item-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pill {
+      display: inline-block;
+      background: #e6f4ec;
+      color: #146c43;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    .item-title { font-weight: 700; font-size: 14px; }
+    .item-meta { font-size: 12px; color: #6b7280; }
+    .del-btn {
+      margin-top: 6px;
+      background: #fdecec;
+      color: #b91c1c;
+      border: 1px solid #f8b4b4;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      width: fit-content;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <div class="brand">RehabBuddy — Exercise Video Uploader</div>
+        <div class="subtitle">Upload exercise type, name, and reference video. Target reps and hold mode are prescribed by doctors in the Doctor Portal.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Add Exercise &amp; Reference Video</h2>
+      <div class="presets">
+        <button type="button" class="preset-btn" onclick="fillPreset('elbow', 'Elbow Flexion & Extension', '101')">Preset: 101 Elbow Flexion</button>
+        <button type="button" class="preset-btn" onclick="fillPreset('elbow', 'Elbow Isometric Hold', '102')">Preset: 102 Elbow Hold</button>
+        <button type="button" class="preset-btn" onclick="fillPreset('shoulder', 'Shoulder Forward Raise', '201')">Preset: 201 Shoulder Raise</button>
+        <button type="button" class="preset-btn" onclick="fillPreset('hip', 'Hip Flexion', '301')">Preset: 301 Hip Flexion</button>
+        <button type="button" class="preset-btn" onclick="fillPreset('knee', 'Seated Knee Extension', '401')">Preset: 401 Knee Extension</button>
+      </div>
+
+      <form id="uploadForm">
+        <div class="grid">
+          <div>
+            <label for="bodyPart">Exercise Type (Body Part)</label>
+            <select id="bodyPart" name="bodyPart" required>
+              <option value="elbow">Elbow</option>
+              <option value="shoulder">Shoulder</option>
+              <option value="hip">Hip</option>
+              <option value="knee">Knee</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="name">Exercise Name</label>
+            <input id="name" name="name" type="text" placeholder="e.g. Elbow Flexion & Extension" required />
+          </div>
+
+          <div>
+            <label for="exerciseId">Exercise ID (3-digit number, auto if blank)</label>
+            <input id="exerciseId" name="exerciseId" type="text" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" placeholder="e.g. 101" />
+          </div>
+
+          <div>
+            <label for="video">Reference Video (.mp4 / .webm / .mov)</label>
+            <input id="video" name="video" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" required />
+          </div>
+        </div>
+
+        <button id="submitBtn" type="submit" class="submit-btn">Upload &amp; Save to Backend</button>
+        <div id="status" class="status"></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Stored Exercise Videos (<span id="count">0</span>)</h2>
+      <div id="library" class="list"></div>
+    </div>
+  </div>
+
+  <script>
+    function fillPreset(bodyPart, name, exerciseId) {
+      document.getElementById('bodyPart').value = bodyPart;
+      document.getElementById('name').value = name;
+      document.getElementById('exerciseId').value = exerciseId;
+    }
+
+    async function loadLibrary() {
+      const res = await fetch('/api/v1/exercises/library');
+      const items = await res.json();
+      document.getElementById('count').textContent = items.length;
+      const container = document.getElementById('library');
+      if (!items.length) {
+        container.innerHTML = '<p style="color:#6b7280;font-size:13px;">No exercise videos uploaded yet.</p>';
+        return;
+      }
+      container.innerHTML = items.map(item => `
+        <div class="item">
+          <video src="${item.videoUrl}" controls muted loop playsinline></video>
+          <div class="item-body">
+            <span class="pill">${item.bodyPart}</span>
+            <div class="item-title">${item.name}</div>
+            <div class="item-meta">ID: <code>${item.exerciseId}</code></div>
+            <button class="del-btn" onclick="deleteExercise('${item.exerciseId}')">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function deleteExercise(id) {
+      await fetch('/api/v1/exercises/library/' + encodeURIComponent(id), { method: 'DELETE' });
+      await loadLibrary();
+    }
+
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('submitBtn');
+      const status = document.getElementById('status');
+      btn.disabled = true;
+      status.className = 'status';
+      status.textContent = 'Uploading video to FastAPI backend...';
+
+      try {
+        const fd = new FormData(e.target);
+        const res = await fetch('/api/v1/exercises/upload', {
+          method: 'POST',
+          body: fd,
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || 'Upload failed');
+        }
+        const saved = await res.json();
+        status.className = 'status ok';
+        status.textContent = 'Saved "' + saved.name + '" (' + saved.exerciseId + ') to backend.';
+        e.target.reset();
+        await loadLibrary();
+      } catch (err) {
+        status.className = 'status err';
+        status.textContent = err.message || 'Upload failed';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    loadLibrary();
+  </script>
+</body>
+</html>
