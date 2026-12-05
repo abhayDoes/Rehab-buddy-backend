@@ -4,8 +4,10 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.auth.firebase import get_current_user
+from app.db.database import db_session
 from app.schemas import (
     AuthSession,
+    DoctorMessageDTO,
     PatientPlan,
     PatientProgressSummary,
     PatientSessionRecord,
@@ -64,3 +66,20 @@ def get_patient_progress(
 ) -> PatientProgressSummary:
     target_id = _resolve_patient_id(patient_id, current_user)
     return patient_service.get_progress_summary(target_id)
+
+
+@router.get("/message", response_model=DoctorMessageDTO)
+def get_doctor_message(
+    patient_id: Optional[str] = Query(default=None, alias="patientId"),
+    current_user: AuthSession = Depends(get_current_user),
+) -> DoctorMessageDTO:
+    target_id = _resolve_patient_id(patient_id, current_user)
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT doctor_message FROM patients WHERE patient_id = ?",
+            (target_id,),
+        ).fetchone()
+    return DoctorMessageDTO(
+        patient_id=target_id,
+        message=row["doctor_message"] if row else None,
+    )

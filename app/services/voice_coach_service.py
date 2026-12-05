@@ -10,7 +10,13 @@ from typing import Any, Dict, Optional, Tuple
 import httpx
 
 from app.core.config import get_settings
-from app.domain.exercises import ELBOW_FLEXION_EXTENSION_REP, get_exercise_definition
+from app.db.database import db_session
+from app.domain.exercises import (
+    ELBOW_FLEXION_EXTENSION_REP,
+    get_exercise_definition,
+    infer_body_region,
+    infer_exercise_angle_config,
+)
 from app.multimedia.tracking_service import tracking_service
 from app.schemas import (
     CoachFeedbackRequest,
@@ -36,7 +42,7 @@ async def transcribe_gnani(audio_bytes: bytes, filename: str = "speech.webm", la
         "language_code": "hi-IN" if language == "hi" else "en-IN",
     }
     mime_type = "audio/wav" if filename.lower().endswith(".wav") else "audio/webm"
-    files = {"audio": (filename, audio_bytes, mime_type)}
+    files = {"audio_file": (filename, audio_bytes, mime_type)}
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -91,7 +97,7 @@ async def synthesize_gnani(text: str, language: str = "en") -> Tuple[Optional[st
     }
 
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(settings.gnani_tts_url, headers=headers, json=payload)
             if resp.status_code == 200 and resp.content:
                 fixed_wav = _fix_streaming_wav_header(resp.content)
@@ -109,11 +115,7 @@ async def _call_gemini(prompt: str, json_mode: bool = False) -> Optional[str]:
     if not settings.gemini_api_key:
         return None
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
-    )
-    gen_config: Dict[str, Any] = {"temperature": 0.35, "maxOutputTokens": 220}
+    gen_config: Dict[str, Any] = {"temperature": 0.35, "maxOutputTokens": 512}
     if json_mode:
         gen_config["responseMimeType"] = "application/json"
 
@@ -122,68 +124,131 @@ async def _call_gemini(prompt: str, json_mode: bool = False) -> Optional[str]:
         "generationConfig": gen_config,
     }
 
+    models_to_try = [settings.gemini_model]
+    if settings.gemini_model != "gemini-3.5-flash-lite":
+        models_to_try.append("gemini-3.5-flash-lite")
+
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(url, json=body)
-            if resp.status_code == 200:
-                data = resp.json()
-                candidates = data.get("candidates") or []
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts") or []
-                    if parts and "text" in parts[0]:
-                        return str(parts[0]["text"]).strip()
-            else:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for model_name in models_to_try:
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{model_name}:generateContent?key={settings.gemini_api_key}"
+                )
+                resp = await client.post(url, json=body)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    candidates = data.get("candidates") or []
+                    if candidates:
+                        parts = candidates[0].get("content", {}).get("parts") or []
+                        if parts and "text" in parts[0]:
+                            return str(parts[0]["text"]).strip()
+                    return None
+                if resp.status_code == 404:
+                    logger.warning("Gemini model %s returned 404, trying fallback", model_name)
+                    continue
                 logger.warning("Gemini API returned status %s: %s", resp.status_code, resp.text[:200])
+                return None
     except Exception as exc:
         logger.warning("Gemini API call failed: %s", exc)
 
     return None
 
 
-def _fallback_intro(exercise_name: str, mode: str, rep_goal: Optional[int], hold_s: Optional[int], lang: str, patient_name: Optional[str]) -> str:
+def _resolve_exercise_meta(exercise_id: str) -> Tuple[str, str, Optional[int], Optional[int], str, str]:
+    """
+    Return (name, mode, rep_goal, hold_seconds, limb_en, limb_hi) for any
+    built-in or uploaded library exercise.
+    """
+    ex = get_exercise_definition(exercise_id)
+    name = ex.name if ex else exercise_id.replace("_", " ")
+    mode = ex.mode if ex else "rep"
+    rep_goal = ex.rep_goal if ex else 10
+    hold_seconds = ex.hold_seconds if ex else None
+    body_part = ""
+
+    if ex is None and exercise_id:
+        try:
+            with db_session() as conn:
+                row = conn.execute(
+                    "SELECT name, body_part, mode, rep_goal, hold_seconds FROM exercise_library WHERE exercise_id = ?",
+                    (exercise_id,),
+                ).fetchone()
+            if row:
+                name = str(row["name"] or name)
+                body_part = str(row["body_part"] or "")
+                mode = row["mode"] if row["mode"] in ("rep", "hold") else "rep"
+                rep_goal = row["rep_goal"] or (10 if mode == "rep" else None)
+                hold_seconds = row["hold_seconds"] if mode == "hold" else None
+        except Exception:
+            pass
+
+    text = f"{name} {body_part}".lower()
+    if any(k in text for k in ("leg", "hip", "knee", "ankle", "squat", "calf", "foot", "thigh")):
+        limb_en, limb_hi = "leg", "पैर"
+    elif "shoulder" in text or "pendulum" in text or "abduction" in text:
+        limb_en, limb_hi = "shoulder and arm", "कंधा और हाथ"
+    elif any(k in text for k in ("back", "spine", "neck", "torso", "trunk")):
+        limb_en, limb_hi = "upper body", "ऊपरी शरीर"
+    else:
+        limb_en, limb_hi = "arm", "हाथ"
+
+    return name, mode, rep_goal, hold_seconds, limb_en, limb_hi
+
+
+def _fallback_intro(
+    exercise_name: str,
+    mode: str,
+    rep_goal: Optional[int],
+    hold_s: Optional[int],
+    lang: str,
+    patient_name: Optional[str],
+    limb_en: str = "arm",
+    limb_hi: str = "हाथ",
+) -> str:
     greeting = f"Hi {patient_name}, " if patient_name else ""
     if lang == "hi":
         first_line = "कृपया खुद पर ज़्यादा ज़ोर न डालें, और अगर आपको किसी भी तरह की असुविधा महसूस हो तो मुझे तुरंत बताएं।"
         if mode == "hold":
             return (
-                f"{first_line} अब {exercise_name} के लिए अपना हाथ कैमरे के सामने रखें "
+                f"{first_line} अब {exercise_name} के लिए अपना {limb_hi} कैमरे के सामने रखें "
                 f"और {hold_s or 3} सेकंड तक आराम से रोकें।"
             )
         return (
-            f"{first_line} अब {exercise_name} के लिए अपनी बांह कैमरे के सामने रखें "
+            f"{first_line} अब {exercise_name} के लिए अपना {limb_hi} कैमरे के सामने रखें "
             f"और धीरे-धीरे {rep_goal or 10} दोहराव करें।"
         )
     first_line = f"{greeting}please do not push yourself, and if you feel any type of discomfort, tell me right away."
     if mode == "hold":
         return (
-            f"{first_line} Now let's do {exercise_name}: keep your arm visible in the camera "
+            f"{first_line} Now let's do {exercise_name}: keep your {limb_en} visible in the camera "
             f"and hold gently for {hold_s or 3} seconds."
         )
     return (
-        f"{first_line} Now let's do {exercise_name}: move smoothly with your arm in view "
+        f"{first_line} Now let's do {exercise_name}: move smoothly with your {limb_en} in view "
         f"for {rep_goal or 10} reps."
     )
 
 
 async def generate_exercise_intro(req: CoachIntroRequest) -> CoachSpeechResponse:
-    ex = get_exercise_definition(req.exercise_id) or ELBOW_FLEXION_EXTENSION_REP
+    name, mode, rep_goal, hold_seconds, limb_en, limb_hi = _resolve_exercise_meta(req.exercise_id)
     lang_label = "Hindi (Devanagari, conversational)" if req.language == "hi" else "English"
     prompt = (
-        f"You are a warm, caring physiotherapist guiding a fracture recovery patient at home. "
+        f"You are a warm, caring physiotherapist guiding a rehabilitation patient at home. "
         f"In {lang_label}, start with this exact first sentence: "
         f"'Please do not push yourself, and if you feel any type of discomfort, tell me right away.' (or its natural Hindi equivalent). "
-        f"Then in 1 short sentence, explain how to perform '{ex.name}' "
-        f"(mode={ex.mode}, repGoal={ex.rep_goal}, holdSeconds={ex.hold_seconds}). "
+        f"Then in 1 short sentence, explain how to perform '{name}' "
+        f"(bodyPart={limb_en}, mode={mode}, repGoal={rep_goal}, holdSeconds={hold_seconds}). "
         f"No markdown or bullet points."
     )
     text = await _call_gemini(prompt) or _fallback_intro(
-        ex.name, ex.mode, ex.rep_goal, ex.hold_seconds, req.language, req.patient_name
+        name, mode, rep_goal, hold_seconds, req.language, req.patient_name, limb_en, limb_hi
     )
 
     audio_b64 = None
     provider = "browser_fallback"
     if req.with_audio:
-        audio_b64, provider = await synthesize_gnani(text, payload.language)
+        audio_b64, provider = await synthesize_gnani(text, req.language)
 
     return CoachSpeechResponse(
         text=text,
@@ -195,31 +260,54 @@ async def generate_exercise_intro(req: CoachIntroRequest) -> CoachSpeechResponse
 def _fallback_feedback(req: CoachFeedbackRequest) -> str:
     hi = req.language == "hi"
     code = req.feedback_code or ""
+    _, _, _, _, limb_en, limb_hi = _resolve_exercise_meta(req.exercise_id)
     if code == "EXERCISE_COMPLETE":
         return "बहुत बढ़िया! आपने यह सत्र पूरा कर लिया है।" if hi else "Great job! You completed the exercise."
     if code == "TARGET_REACHED":
         return "बहुत अच्छा, इसी स्थिति में रुकें।" if hi else "Good form! Hold steady at the target."
     if code == "RETURN_TO_START":
-        return "शाबाश, अब धीरे-धीरे हाथ वापस नीचे लाएं।" if hi else "Nice reach! Now slowly return your arm to the start."
+        return (
+            f"शाबाश, अब धीरे-धीरे {limb_hi} वापस शुरुआती स्थिति में लाएं।"
+            if hi
+            else f"Nice reach! Now slowly return your {limb_en} to the start."
+        )
     if code == "POSE_NOT_CLEAR":
-        return "आपका हाथ साफ नहीं दिख रहा, थोड़ा पीछे हटें।" if hi else "Your arm is not clearly visible. Step back slightly."
+        return (
+            f"आपका {limb_hi} साफ नहीं दिख रहा, थोड़ा पीछे हटें।"
+            if hi
+            else f"Your {limb_en} is not clearly visible. Step back slightly."
+        )
     if code == "PERSON_NOT_VISIBLE":
         return "कृपया कैमरे के सामने आएं।" if hi else "Please step into the camera view."
     if req.form_status in ("incorrect", "needs-adjustment"):
-        return "कोहनी को थोड़ा और ऊपर मोड़ें।" if hi else "Bend your elbow a little closer to the target."
-    return "धीरे-धीरे कोहनी को लक्ष्य कोण तक मोड़ें।" if hi else "Move smoothly toward the target angle."
+        return (
+            f"अपने {limb_hi} को थोड़ा और लक्ष्य कोण की ओर ले जाएं।"
+            if hi
+            else f"Move your {limb_en} a little closer to the target angle."
+        )
+    return (
+        f"धीरे-धीरे {limb_hi} को लक्ष्य कोण तक ले जाएं।"
+        if hi
+        else f"Move your {limb_en} smoothly toward the target angle."
+    )
 
 
 async def generate_live_feedback(req: CoachFeedbackRequest) -> CoachSpeechResponse:
     text = ""
     if req.form_status in ("incorrect", "needs-adjustment") or req.feedback_code in ("POSE_NOT_CLEAR", "EXERCISE_COMPLETE"):
-        ex = get_exercise_definition(req.exercise_id) or ELBOW_FLEXION_EXTENSION_REP
+        name, _, _, _, limb_en, _ = _resolve_exercise_meta(req.exercise_id)
+        ex = get_exercise_definition(req.exercise_id)
+        target_range = (
+            ex.angle.target_range_deg
+            if ex
+            else infer_exercise_angle_config(name, limb_en).target_range_deg
+        )
         lang_label = "Hindi" if req.language == "hi" else "English"
         prompt = (
-            f"You are a live physiotherapist coaching '{ex.name}'. "
-            f"Current joint angle={req.angle_deg}, targetRange={ex.angle.target_range_deg}, "
+            f"You are a live physiotherapist coaching '{name}' (focus body part: {limb_en}). "
+            f"Current joint angle={req.angle_deg}, targetRange={target_range}, "
             f"formStatus={req.form_status}, feedbackCode={req.feedback_code}, reps={req.rep_count}/{req.rep_goal}. "
-            f"Give ONE short, encouraging spoken sentence in {lang_label} correcting their form or praising completion. No markdown."
+            f"Give ONE short, encouraging spoken sentence in {lang_label} referring specifically to their {limb_en} (never say arm for a leg exercise). No markdown."
         )
         text = await _call_gemini(prompt) or ""
 
@@ -229,7 +317,7 @@ async def generate_live_feedback(req: CoachFeedbackRequest) -> CoachSpeechRespon
     audio_b64 = None
     provider = "browser_fallback"
     if req.with_audio:
-        audio_b64, provider = await synthesize_gnani(text, payload.language)
+        audio_b64, provider = await synthesize_gnani(text, req.language)
 
     return CoachSpeechResponse(
         text=text,
@@ -264,7 +352,7 @@ def _heuristic_pain_parse(transcript: str, threshold: int, lang: str) -> Tuple[O
             reply = "धन्यवाद। यदि दर्द बढ़े तो तुरंत रुक जाएं। आप जारी रख सकते हैं।"
     else:
         if should_stop:
-            reply = "Thank you for telling me. Please stop the exercise right now and rest your arm. I'm logging this for your doctor."
+            reply = "Thank you for telling me. Please stop the exercise right now and rest. I'm logging this for your doctor."
         elif rating is not None:
             reply = f"Got it, pain rated {rating} out of 10. That's within your safe range—take it slow and continue."
         else:
@@ -315,7 +403,7 @@ async def evaluate_pain_check(req: CoachPainCheckRequest) -> CoachPainCheckRespo
     audio_b64 = None
     provider = "browser_fallback"
     if req.with_audio:
-        audio_b64, provider = await synthesize_gnani(reply_text, payload.language)
+        audio_b64, provider = await synthesize_gnani(reply_text, req.language)
 
     return CoachPainCheckResponse(
         transcript=req.transcript,
@@ -330,7 +418,7 @@ async def evaluate_pain_check(req: CoachPainCheckRequest) -> CoachPainCheckRespo
 
 def _heuristic_voice_turn(
     req: CoachVoiceTurnRequest,
-) -> Tuple[str, Optional[float], bool, str]:
+) -> Tuple[str, Optional[int], Optional[float], bool, str]:
     lower = req.transcript.lower()
     limit_phrases = [
         "only do till",
@@ -354,34 +442,80 @@ def _heuristic_voice_turn(
             if req.language == "hi"
             else f"Got it. I have adjusted your target to {int(round(ang))} degrees so your next reps count safely right here."
         )
-        return "adapt_range", ang, False, reply
+        return "adapt_range", None, ang, False, reply
 
     rating, should_stop, _, pain_reply = _heuristic_pain_parse(
         req.transcript, req.pain_stop_threshold, req.language
     )
     if should_stop:
-        return "pain_stop", None, True, pain_reply
+        stop_reply = (
+            "आपका दर्द ज़्यादा लग रहा है। कृपया अभी यह अभ्यास बंद करें और अपने डॉक्टर से बात करें।"
+            if req.language == "hi"
+            else "Your pain sounds severe. Please end this exercise right now, rest, and talk to your doctor before continuing."
+        )
+        return "pain_stop", rating, None, True, stop_reply
+
+    discomfort_phrases = [
+        "feeling wrong",
+        "feels wrong",
+        "pain is increasing",
+        "pain increasing",
+        "hurting more",
+        "getting worse",
+        "uncomfortable",
+        "discomfort",
+        "pain",
+        "hurt",
+        "dard",
+        "दर्द",
+    ]
     if rating is not None:
-        return "pain_ok", None, False, pain_reply
-    return "general", None, False, pain_reply
+        if rating >= 4 and req.current_angle_deg is not None:
+            ang = round(req.current_angle_deg, 1)
+            reply = (
+                f"समझ गया, दर्द {rating}/10 है। मैंने लक्ष्य को {int(round(ang))} डिग्री पर हल्का कर दिया है। आराम से करें और बढ़ने पर बताएं।"
+                if req.language == "hi"
+                else f"Thanks for rating your pain {rating} out of 10. I've adjusted your target gently to {int(round(ang))} degrees — stop and tell me if it increases."
+            )
+            return "adapt_range", rating, ang, False, reply
+        return "pain_ok", rating, None, False, pain_reply
+
+    if any(p in lower for p in discomfort_phrases):
+        ask_reply = (
+            "मैं समझ रहा हूँ। कृपया 0 से 10 के बीच अपना दर्द बताएं, ताकि मैं अभ्यास को सुरक्षित रूप से समायोजित कर सकूँ।"
+            if req.language == "hi"
+            else "I hear you. Please rate your pain from 0 to 10 so I can adjust the exercise safely or help you stop."
+        )
+        return "ask_pain_rating", None, None, False, ask_reply
+
+    return "general", None, None, False, pain_reply
 
 
 async def process_voice_turn(req: CoachVoiceTurnRequest) -> CoachVoiceTurnResponse:
     lang_label = "Hindi" if req.language == "hi" else "English"
+    ex_def = get_exercise_definition(req.exercise_id)
+    ex_name = ex_def.name if ex_def else req.exercise_id.replace("_", " ")
     prompt = (
-        f"You are a physiotherapist coaching a patient live during rehab. "
+        f"You are a caring, knowledgeable physiotherapist coaching a patient live during their {ex_name} exercise. "
         f"The patient just said: \"{req.transcript}\". "
         f"Their current joint angle is {req.current_angle_deg} degrees, and pain-stop threshold is {req.pain_stop_threshold}/10. "
-        f"Classify their intent into STRICT JSON with keys: "
-        f"\"intent\": one of \"adapt_range\" (if they say they can only move up to this point / it hurts beyond this angle), "
-        f"\"pain_stop\" (if they report severe/sharp pain or want to stop), \"pain_ok\" (mild/no pain), or \"general\". "
-        f"\"shouldStop\": boolean (true only for pain_stop). "
-        f"\"replyText\": 1 warm spoken sentence in {lang_label} confirming the adjustment or advising safely."
+        f"Respond in STRICT JSON with keys:\n"
+        f"- \"intent\": one of \"adapt_range\" (if they say they can only move up to this point / it hurts beyond this angle / moderate pain 4-{max(4, req.pain_stop_threshold - 1)}), "
+        f"\"pain_stop\" (if severe/sharp/unbearable pain or rating >= {req.pain_stop_threshold}), "
+        f"\"ask_pain_rating\" (if they say they feel wrong, discomfort, or pain is increasing without a 0-10 number), "
+        f"\"pain_ok\" (low pain 0-3 or feeling good), or \"general\" (questions about form, breathing, speed, posture, clicking, soreness, or general conversation).\n"
+        f"- \"painRating\": integer 0-10 if mentioned, else null.\n"
+        f"- \"shouldStop\": boolean (true only for pain_stop).\n"
+        f"- \"replyText\": 1-2 warm, natural spoken sentences in {lang_label}. "
+        f"If the patient asked a physiotherapy question, directly answer their question clearly and safely in the context of {ex_name}. "
+        f"If ask_pain_rating, ask them to rate their pain from 0 to 10. "
+        f"If pain_stop, tell them to end the exercise now and talk to their doctor."
     )
 
     intent = "general"
     should_stop = False
     reply_text = ""
+    pain_rating: Optional[int] = None
     adjusted_deg: Optional[float] = None
     adjusted_range: Optional[list[float]] = None
 
@@ -390,15 +524,20 @@ async def process_voice_turn(req: CoachVoiceTurnRequest) -> CoachVoiceTurnRespon
         try:
             parsed = json.loads(raw_json)
             raw_intent = str(parsed.get("intent") or "general")
-            if raw_intent in ("adapt_range", "pain_stop", "pain_ok", "general"):
+            if raw_intent in ("adapt_range", "pain_stop", "pain_ok", "ask_pain_rating", "general"):
                 intent = raw_intent
+            raw_rating = parsed.get("painRating")
+            if isinstance(raw_rating, (int, float)) and 0 <= int(raw_rating) <= 10:
+                pain_rating = int(raw_rating)
+            if pain_rating is not None and pain_rating >= req.pain_stop_threshold:
+                intent = "pain_stop"
             should_stop = bool(parsed.get("shouldStop", False)) or intent == "pain_stop"
             reply_text = str(parsed.get("replyText") or "").strip()
         except Exception:
             pass
 
     if not reply_text:
-        intent, adjusted_deg, should_stop, reply_text = _heuristic_voice_turn(req)
+        intent, pain_rating, adjusted_deg, should_stop, reply_text = _heuristic_voice_turn(req)
 
     if intent == "adapt_range" and req.current_angle_deg is not None:
         adjusted_deg = round(req.current_angle_deg, 1)
@@ -415,12 +554,13 @@ async def process_voice_turn(req: CoachVoiceTurnRequest) -> CoachVoiceTurnRespon
     audio_b64 = None
     provider = "browser_fallback"
     if req.with_audio and reply_text:
-        audio_b64, provider = await synthesize_gnani(reply_text, payload.language)
+        audio_b64, provider = await synthesize_gnani(reply_text, req.language)
 
     return CoachVoiceTurnResponse(
         transcript=req.transcript,
         intent=intent,  # type: ignore[arg-type]
         reply_text=reply_text,
+        pain_rating=pain_rating,
         adjusted_target_deg=adjusted_deg,
         adjusted_target_range=adjusted_range,
         should_stop=should_stop,

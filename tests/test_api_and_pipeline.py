@@ -530,3 +530,114 @@ def test_right_side_targeting_and_resilient_rep_counting(client: TestClient):
     )
     assert res_done.status_code == 200
     assert res_done.json()["snapshot"]["repCount"] == 1
+
+
+def test_doctor_message_connected_to_patient(client: TestClient):
+    d_token = client.post("/api/v1/auth/demo", json={"role": "doctor"}).json()["accessToken"]
+    create_res = client.post(
+        "/api/v1/doctor/patients",
+        headers={"Authorization": f"Bearer {d_token}"},
+        json={
+            "displayName": "Neha Kapoor",
+            "age": 31,
+            "injuryFocus": "Left Shoulder Pain",
+            "side": "left",
+            "durationDays": 14,
+        },
+    )
+    assert create_res.status_code == 201
+    pid = create_res.json()["patientId"]
+    code = create_res.json()["accessCode"]
+
+    put_res = client.put(
+        f"/api/v1/doctor/patients/{pid}/message",
+        headers={"Authorization": f"Bearer {d_token}"},
+        json={"message": "Keep your elbow tucked and do 10 slow reps today."},
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["message"] == "Keep your elbow tucked and do 10 slow reps today."
+
+    p_token = client.post("/api/v1/auth/patient-code", json={"accessCode": code}).json()["accessToken"]
+    get_res = client.get("/api/v1/patient/message", headers={"Authorization": f"Bearer {p_token}"})
+    assert get_res.status_code == 200
+    assert get_res.json()["patientId"] == pid
+    assert get_res.json()["message"] == "Keep your elbow tucked and do 10 slow reps today."
+
+
+def test_voice_agent_with_audio_pain_rating_and_severe_stop(client: TestClient):
+    # 1. Intro with audio enabled must not crash (no NameError)
+    intro_res = client.post(
+        "/api/v1/coach/intro",
+        json={"exerciseId": "elbow_flexion_extension_rep", "language": "en", "withAudio": True},
+    )
+    assert intro_res.status_code == 200
+    assert "text" in intro_res.json()
+
+    # 2. Saying "I am feeling wrong, pain is increasing" asks to rate pain
+    ask_res = client.post(
+        "/api/v1/coach/voice-turn",
+        json={
+            "transcript": "I am feeling wrong, my pain is increasing",
+            "exerciseId": "elbow_flexion_extension_rep",
+            "currentAngleDeg": 100.0,
+            "painStopThreshold": 7,
+            "language": "en",
+            "withAudio": True,
+        },
+    )
+    assert ask_res.status_code == 200
+    assert ask_res.json()["shouldStop"] is False
+    assert "replyText" in ask_res.json()
+
+    # 3. Severe pain >= threshold suggests talking to doctor and ending exercise
+    stop_res = client.post(
+        "/api/v1/coach/voice-turn",
+        json={
+            "transcript": "My pain is 9 out of 10, severe sharp pain",
+            "exerciseId": "elbow_flexion_extension_rep",
+            "currentAngleDeg": 100.0,
+            "painStopThreshold": 7,
+            "language": "en",
+            "withAudio": True,
+        },
+    )
+    assert stop_res.status_code == 200
+    assert stop_res.json()["shouldStop"] is True
+    assert stop_res.json()["intent"] == "pain_stop"
+
+
+def test_leg_exercise_feedback_mentions_leg_not_arm():
+    from app.schemas import CoachFeedbackRequest
+    from app.services.voice_coach_service import _fallback_feedback
+
+    fb = _fallback_feedback(
+        CoachFeedbackRequest(
+            exercise_id="straight_leg_raise_lying",
+            language="en",
+            form_status="insufficient_data",
+            feedback_code="POSE_NOT_CLEAR",
+        )
+    )
+    assert "leg" in fb.lower()
+    assert "arm" not in fb.lower()
+
+
+def test_doctor_delete_patient(client: TestClient):
+    d_token = client.post("/api/v1/auth/demo", json={"role": "doctor"}).json()["accessToken"]
+    create_res = client.post(
+        "/api/v1/doctor/patients",
+        headers={"Authorization": f"Bearer {d_token}"},
+        json={"displayName": "Temp Patient", "durationDays": 7},
+    )
+    assert create_res.status_code == 201
+    pid = create_res.json()["patientId"]
+
+    del_res = client.delete(
+        f"/api/v1/doctor/patients/{pid}",
+        headers={"Authorization": f"Bearer {d_token}"},
+    )
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+
+    roster = client.get("/api/v1/doctor/patients", headers={"Authorization": f"Bearer {d_token}"}).json()
+    assert all(p["patientId"] != pid for p in roster)

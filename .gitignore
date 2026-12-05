@@ -3,5 +3,4 @@
 __pycache__/
 *.py[cod]
 *.db
-uploads/
 .pytest_cache/

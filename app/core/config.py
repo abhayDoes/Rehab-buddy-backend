@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     pose_min_tracking_confidence: float = 0.5
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gnani_api_key: str = ""
     gnani_tts_voice: str = "Shivani"
     gnani_tts_model: str = "timbre-v3.0"

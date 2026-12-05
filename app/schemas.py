@@ -263,6 +263,16 @@ class CodeLoginRequest(CamelModel):
     access_code: str = Field(min_length=4, max_length=10)
 
 
+class DoctorMessageUpdate(CamelModel):
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class DoctorMessageDTO(CamelModel):
+    patient_id: str
+    message: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
 class PatientExerciseItemInput(CamelModel):
     exercise_id: str = Field(min_length=1)
     rep_goal: Optional[int] = Field(default=None, ge=1, le=100)
@@ -343,8 +353,9 @@ class CoachVoiceTurnRequest(CamelModel):
 
 class CoachVoiceTurnResponse(CamelModel):
     transcript: str
-    intent: Literal["adapt_range", "pain_stop", "pain_ok", "general"] = "general"
+    intent: Literal["adapt_range", "pain_stop", "pain_ok", "ask_pain_rating", "general"] = "general"
     reply_text: str
+    pain_rating: Optional[int] = None
     adjusted_target_deg: Optional[float] = None
     adjusted_target_range: Optional[List[float]] = None
     should_stop: bool = False

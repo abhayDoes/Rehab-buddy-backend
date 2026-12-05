@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -63,6 +64,7 @@ def init_db(database_url: str | None = None) -> None:
                 email TEXT,
                 injury_focus TEXT,
                 access_code TEXT,
+                doctor_message TEXT,
                 created_at TEXT NOT NULL
             );
 
@@ -132,14 +134,17 @@ def init_db(database_url: str | None = None) -> None:
             conn.execute("ALTER TABLE patients ADD COLUMN age INTEGER")
         if "access_code" not in pat_cols:
             conn.execute("ALTER TABLE patients ADD COLUMN access_code TEXT")
+        if "doctor_message" not in pat_cols:
+            conn.execute("ALTER TABLE patients ADD COLUMN doctor_message TEXT")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_patients_access_code ON patients(access_code) WHERE access_code IS NOT NULL"
         )
 
-        # Seed default demo patients and plans if empty
-        existing_patients = conn.execute("SELECT COUNT(*) AS cnt FROM patients").fetchone()["cnt"]
-        if existing_patients == 0:
-            _seed_demo_data(conn)
+        # Seed demo patients only during automated pytest runs
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            existing_patients = conn.execute("SELECT COUNT(*) AS cnt FROM patients").fetchone()["cnt"]
+            if existing_patients == 0:
+                _seed_demo_data(conn)
 
 
 def _seed_demo_data(conn: sqlite3.Connection) -> None:

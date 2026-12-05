@@ -47,6 +47,42 @@ async def handle_voice_turn(payload: CoachVoiceTurnRequest) -> CoachVoiceTurnRes
     return await voice_coach_service.process_voice_turn(payload)
 
 
+@router.post("/voice-audio", response_model=CoachVoiceTurnResponse)
+async def handle_voice_audio(
+    audio: UploadFile = File(...),
+    session_id: str | None = Form(default=None, alias="sessionId"),
+    exercise_id: str = Form(default="elbow_flexion_extension_rep", alias="exerciseId"),
+    current_angle_deg: float | None = Form(default=None, alias="currentAngleDeg"),
+    pain_stop_threshold: int = Form(default=7, alias="painStopThreshold"),
+    language: str = Form(default="en"),
+    with_audio: bool = Form(default=True, alias="withAudio"),
+) -> CoachVoiceTurnResponse:
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        return CoachVoiceTurnResponse(transcript="", reply_text="", should_stop=False)
+
+    lang_val = "hi" if language == "hi" else "en"
+    transcript = await voice_coach_service.transcribe_gnani(
+        audio_bytes,
+        filename=audio.filename or "speech.wav",
+        language=lang_val,
+    )
+    if not transcript or not transcript.strip():
+        return CoachVoiceTurnResponse(transcript="", reply_text="", should_stop=False)
+
+    return await voice_coach_service.process_voice_turn(
+        CoachVoiceTurnRequest(
+            transcript=transcript.strip(),
+            session_id=session_id,
+            exercise_id=exercise_id,
+            current_angle_deg=current_angle_deg,
+            pain_stop_threshold=pain_stop_threshold,
+            language=lang_val,  # type: ignore[arg-type]
+            with_audio=with_audio,
+        )
+    )
+
+
 @router.post("/pain-audio", response_model=CoachPainCheckResponse)
 async def check_pain_from_audio(
     audio: UploadFile = File(...),

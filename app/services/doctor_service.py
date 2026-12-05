@@ -276,3 +276,20 @@ def add_patient(doctor_id: str, payload: CreatePatientInput) -> DoctorPatientSum
         latest_pain_rating=None,
         pain_alert_count=0,
     )
+
+
+def delete_patient(patient_id: str) -> bool:
+    with db_session() as conn:
+        existing = conn.execute(
+            "SELECT patient_id FROM patients WHERE patient_id = ?",
+            (patient_id,),
+        ).fetchone()
+        if not existing:
+            return False
+        for table in ("pain_alerts", "patient_sessions", "patient_plans", "patients"):
+            conn.execute(f"DELETE FROM {table} WHERE patient_id = ?", (patient_id,))
+        conn.execute(
+            "DELETE FROM users WHERE user_id = ? AND role = 'patient'",
+            (patient_id,),
+        )
+    return True
