@@ -128,6 +128,8 @@ class RepStateMachine:
         missing_landmarks: Optional[List[str]] = None,
         now_ms: Optional[float] = None,
         fps: Optional[float] = None,
+        posture_form_status: Optional[FormStatus] = None,
+        posture_feedback_code: Optional[str] = None,
     ) -> TrackingSnapshot:
         now = now_ms if now_ms is not None else _now_ms()
         missing = missing_landmarks or []
@@ -229,6 +231,7 @@ class RepStateMachine:
         )
 
         self.evaluated_frames += 1
+        prev_correct_frames = self.correct_frames
         form_status: FormStatus = "correct"
         feedback_code = "MOVE_TOWARD_TARGET"
 
@@ -335,6 +338,16 @@ class RepStateMachine:
                 else:
                     feedback_code = "RETURN_TO_START"
                 self.correct_frames += 1
+
+        if (
+            not self._is_goal_reached()
+            and posture_form_status in ("incorrect", "needs-adjustment")
+            and posture_feedback_code
+        ):
+            form_status = posture_form_status
+            feedback_code = posture_feedback_code
+            if self.correct_frames > prev_correct_frames:
+                self.correct_frames = prev_correct_frames
 
         status: TrackingStatus = "completed" if self._is_goal_reached() else "tracking"
         return self._build_snapshot(

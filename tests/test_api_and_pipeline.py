@@ -641,3 +641,155 @@ def test_doctor_delete_patient(client: TestClient):
 
     roster = client.get("/api/v1/doctor/patients", headers={"Authorization": f"Bearer {d_token}"}).json()
     assert all(p["patientId"] != pid for p in roster)
+
+
+def test_strict_posture_evaluation_and_coach_improvement_cue(client: TestClient):
+    start_res = client.post("/api/v1/tracking/sessions", json={"exerciseId": "elbow_flexion_rep"})
+    assert start_res.status_code == 201
+    sid = start_res.json()["sessionId"]
+
+    def make_upright_frame(sh_mid_x: float = 0.5, r_sh_y: float = 0.35):
+        lms = [{"x": 0.0, "y": 0.0, "z": 0.0, "visibility": 0.0} for _ in range(33)]
+        # Left shoulder, elbow, wrist (active side, ~150 deg)
+        lms[11] = {"x": sh_mid_x - 0.1, "y": 0.35, "z": 0.0, "visibility": 0.98}
+        lms[12] = {"x": sh_mid_x + 0.1, "y": r_sh_y, "z": 0.0, "visibility": 0.98}
+        lms[13] = {"x": sh_mid_x - 0.1, "y": 0.55, "z": 0.0, "visibility": 0.98}
+        lms[15] = {"x": sh_mid_x - 0.05, "y": 0.72, "z": 0.0, "visibility": 0.98}
+        # Hips centered at x=0.5, y=0.70
+        lms[23] = {"x": 0.42, "y": 0.70, "z": 0.0, "visibility": 0.98}
+        lms[24] = {"x": 0.58, "y": 0.70, "z": 0.0, "visibility": 0.98}
+        return lms
+
+    # 1. Good upright posture
+    good_res = client.post(
+        f"/api/v1/tracking/sessions/{sid}/frame",
+        json={"landmarks": make_upright_frame(sh_mid_x=0.5, r_sh_y=0.35), "timestampMs": 1000},
+    )
+    assert good_res.status_code == 200
+    assert good_res.json()["snapshot"]["formStatus"] == "correct"
+
+    # 2. Torso leaning (> 14 deg)
+    lean_res = client.post(
+        f"/api/v1/tracking/sessions/{sid}/frame",
+        json={"landmarks": make_upright_frame(sh_mid_x=0.65, r_sh_y=0.35), "timestampMs": 1500},
+    )
+    assert lean_res.status_code == 200
+    lean_snap = lean_res.json()["snapshot"]
+    assert lean_snap["formStatus"] == "incorrect"
+    assert lean_snap["feedbackCode"] == "POSTURE_TORSO_LEAN"
+
+    # 3. Shoulder hike (right shoulder raised significantly)
+    hike_res = client.post(
+        f"/api/v1/tracking/sessions/{sid}/frame",
+        json={"landmarks": make_upright_frame(sh_mid_x=0.5, r_sh_y=0.25), "timestampMs": 2000},
+    )
+    assert hike_res.status_code == 200
+    hike_snap = hike_res.json()["snapshot"]
+    assert hike_snap["formStatus"] == "incorrect"
+    assert hike_snap["feedbackCode"] == "POSTURE_SHOULDER_HIKE"
+
+    # 4. Coach feedback returns how-to-improve cue
+    fb_res = client.post(
+        "/api/v1/coach/feedback",
+        json={
+            "exerciseId": "elbow_flexion_rep",
+            "language": "en",
+            "formStatus": "incorrect",
+            "phase": "outbound",
+            "feedbackCode": "POSTURE_TORSO_LEAN",
+            "withAudio": False,
+        },
+    )
+    assert fb_res.status_code == 200
+    assert len(fb_res.json()["text"]) > 10
+
+
+def test_slow_movement_jitter_and_exercise_specific_posture(client: TestClient):
+    # 1. Slow movement with 12-deg single-frame jitter across 66ms must NOT trigger FORM_TOO_FAST
+    sid = client.post("/api/v1/tracking/sessions", json={"exerciseId": "elbow_flexion_rep"}).json()["sessionId"]
+
+    def make_elbow_angle(dx_wrist: float):
+        lms = [{"x": 0.0, "y": 0.0, "z": 0.0, "visibility": 0.0} for _ in range(33)]
+        lms[11] = {"x": 0.40, "y": 0.35, "z": 0.0, "visibility": 0.98}
+        lms[13] = {"x": 0.40, "y": 0.55, "z": 0.0, "visibility": 0.98}
+        lms[15] = {"x": 0.40 + dx_wrist, "y": 0.72, "z": 0.0, "visibility": 0.98}
+        lms[23] = {"x": 0.42, "y": 0.70, "z": 0.0, "visibility": 0.98}
+        lms[24] = {"x": 0.58, "y": 0.70, "z": 0.0, "visibility": 0.98}
+        lms[12] = {"x": 0.60, "y": 0.35, "z": 0.0, "visibility": 0.98}
+        return lms
+
+    r1 = client.post(f"/api/v1/tracking/sessions/{sid}/frame", json={"landmarks": make_elbow_angle(0.02), "timestampMs": 1000})
+    r2 = client.post(f"/api/v1/tracking/sessions/{sid}/frame", json={"landmarks": make_elbow_angle(0.06), "timestampMs": 1066})
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r2.json()["snapshot"]["feedbackCode"] != "FORM_TOO_FAST"
+
+    # 2. Pendulum swing allows forward torso lean
+    pend_sid = client.post(
+        "/api/v1/tracking/sessions",
+        json={
+            "exercise": {
+                "id": "105",
+                "name": "pendulum swing",
+                "bodyRegion": "upper_limb",
+                "side": "left",
+                "mode": "rep",
+                "angle": {
+                    "proximal": "LEFT_HIP",
+                    "vertex": "LEFT_SHOULDER",
+                    "distal": "LEFT_WRIST",
+                    "startRangeDeg": [0, 18],
+                    "targetRangeDeg": [22, 55],
+                    "toleranceDeg": 10,
+                },
+                "repGoal": 10,
+            }
+        },
+    ).json()["sessionId"]
+    pend_lms = [{"x": 0.0, "y": 0.0, "z": 0.0, "visibility": 0.0} for _ in range(33)]
+    pend_lms[11] = {"x": 0.65, "y": 0.35, "z": 0.0, "visibility": 0.98}
+    pend_lms[12] = {"x": 0.75, "y": 0.35, "z": 0.0, "visibility": 0.98}
+    pend_lms[13] = {"x": 0.65, "y": 0.55, "z": 0.0, "visibility": 0.98}
+    pend_lms[15] = {"x": 0.65, "y": 0.75, "z": 0.0, "visibility": 0.98}
+    pend_lms[23] = {"x": 0.42, "y": 0.70, "z": 0.0, "visibility": 0.98}
+    pend_lms[24] = {"x": 0.58, "y": 0.70, "z": 0.0, "visibility": 0.98}
+    pend_res = client.post(f"/api/v1/tracking/sessions/{pend_sid}/frame", json={"landmarks": pend_lms, "timestampMs": 1000})
+    assert pend_res.status_code == 200
+    assert pend_res.json()["snapshot"]["formStatus"] == "correct"
+
+    # 3. Straight leg raise flags bent knee
+    slr_start = client.post(
+        "/api/v1/tracking/sessions",
+        json={
+            "exercise": {
+                "id": "106",
+                "name": "straight leg raise (lying)",
+                "bodyRegion": "lower_limb",
+                "side": "left",
+                "mode": "rep",
+                "angle": {
+                    "proximal": "LEFT_SHOULDER",
+                    "vertex": "LEFT_HIP",
+                    "distal": "LEFT_KNEE",
+                    "startRangeDeg": [155, 180],
+                    "targetRangeDeg": [95, 135],
+                    "toleranceDeg": 12,
+                },
+                "repGoal": 10,
+                "holdSeconds": None,
+                "minLandmarkVisibility": 0.65,
+                "targetEntryDwellMs": 200,
+                "maxTrackingGapMs": 1000,
+                "clinicianReviewStatus": "reviewed",
+            }
+        },
+    )
+    assert slr_start.status_code == 201, slr_start.text
+    slr_sid = slr_start.json()["sessionId"]
+    slr_lms = [{"x": 0.0, "y": 0.0, "z": 0.0, "visibility": 0.0} for _ in range(33)]
+    slr_lms[11] = {"x": 0.25, "y": 0.70, "z": 0.0, "visibility": 0.98}
+    slr_lms[23] = {"x": 0.45, "y": 0.70, "z": 0.0, "visibility": 0.98}
+    slr_lms[25] = {"x": 0.60, "y": 0.50, "z": 0.0, "visibility": 0.98}
+    slr_lms[27] = {"x": 0.75, "y": 0.70, "z": 0.0, "visibility": 0.98}  # bent knee (~105 deg)
+    slr_res = client.post(f"/api/v1/tracking/sessions/{slr_sid}/frame", json={"landmarks": slr_lms, "timestampMs": 1000})
+    assert slr_res.status_code == 200
+    assert slr_res.json()["snapshot"]["feedbackCode"] == "POSTURE_KNEE_BENT"

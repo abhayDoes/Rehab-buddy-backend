@@ -54,7 +54,7 @@ class RoleUpdateRequest(CamelModel):
 # ---------------------------------------------------------------------------
 
 ExerciseMode = Literal["rep", "hold"]
-BodyRegion = Literal["upper_limb"]
+BodyRegion = Literal["upper_limb", "lower_limb", "spine"]
 BodySide = Literal["left", "right"]
 ClinicianReviewStatus = Literal["demo_unvalidated", "reviewed"]
 

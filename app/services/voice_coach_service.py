@@ -277,13 +277,61 @@ def _fallback_feedback(req: CoachFeedbackRequest) -> str:
             if hi
             else f"Your {limb_en} is not clearly visible. Step back slightly."
         )
+    if code == "POSTURE_TORSO_LEAN":
+        return (
+            "आपका शरीर एक तरफ झुक रहा है। अपनी पीठ सीधी रखें और केवल जोड़ को हिलाएं।"
+            if hi
+            else "Your form needs adjustment—your torso is leaning. Keep your back straight, engage your core, and move only the target joint."
+        )
+    if code == "POSTURE_SHOULDER_HIKE":
+        return (
+            "आपका कंधा ऊपर उठ रहा है। दोनों कंधों को नीचे और बराबर रखें।"
+            if hi
+            else "Your form is off—you are hiking your shoulder. Relax both shoulders down away from your ears and keep them level."
+        )
+    if code == "POSTURE_HIP_TILT":
+        return (
+            "आपके कूल्हे एक तरफ झुक रहे हैं। दोनों तरफ से कमर को सीधा और स्थिर रखें।"
+            if hi
+            else "Your hips are tilting unevenly. Keep your pelvis level and steady on both sides."
+        )
+    if code == "POSTURE_ELBOW_DRIFT":
+        return (
+            "आपकी कोहनी शरीर से दूर जा रही है। ऊपरी बांह को पसलियों के पास टिकाकर रखें।"
+            if hi
+            else "Your upper arm is drifting away from your body. Tuck your elbow close to your ribs and bend only at the elbow."
+        )
+    if code == "POSTURE_KNEE_BENT":
+        return (
+            "आपका घुटना मुड़ रहा है। पैर उठाते समय घुटने को बिल्कुल सीधा रखें।"
+            if hi
+            else "Your knee is bending. Keep your leg straight and gently lock your knee as you lift."
+        )
+    if code == "POSTURE_ARM_BENT":
+        return (
+            "पेंडुलम स्विंग में अपनी बांह को ढीला और सीधा रखें।"
+            if hi
+            else "Keep your arm relaxed and straight as it swings gently."
+        )
+    if code == "FORM_TOO_FAST":
+        return (
+            "आप बहुत तेज़ी से कर रहे हैं। बेहतर नियंत्रण के लिए धीरे-धीरे अभ्यास करें।"
+            if hi
+            else "You are moving too fast. Slow down and control each repetition smoothly for better form."
+        )
+    if code == "FORM_OVERSHOOT":
+        return (
+            f"आप लक्ष्य कोण से आगे निकल गए हैं। अपने {limb_hi} को थोड़ा वापस लाएं।"
+            if hi
+            else f"You went past the target range. Ease your {limb_en} back slightly to stay within the safe angle."
+        )
     if code == "PERSON_NOT_VISIBLE":
         return "कृपया कैमरे के सामने आएं।" if hi else "Please step into the camera view."
     if req.form_status in ("incorrect", "needs-adjustment"):
         return (
-            f"अपने {limb_hi} को थोड़ा और लक्ष्य कोण की ओर ले जाएं।"
+            f"फॉर्म सही नहीं है—अपने {limb_hi} को धीरे-धीरे सही लक्ष्य कोण की ओर लाएं।"
             if hi
-            else f"Move your {limb_en} a little closer to the target angle."
+            else f"Your form needs adjustment—move your {limb_en} smoothly toward the target angle and keep your posture upright."
         )
     return (
         f"धीरे-धीरे {limb_hi} को लक्ष्य कोण तक ले जाएं।"
@@ -304,10 +352,13 @@ async def generate_live_feedback(req: CoachFeedbackRequest) -> CoachSpeechRespon
         )
         lang_label = "Hindi" if req.language == "hi" else "English"
         prompt = (
-            f"You are a live physiotherapist coaching '{name}' (focus body part: {limb_en}). "
+            f"You are a strict, supportive live physiotherapist coaching '{name}' (focus body part: {limb_en}). "
             f"Current joint angle={req.angle_deg}, targetRange={target_range}, "
             f"formStatus={req.form_status}, feedbackCode={req.feedback_code}, reps={req.rep_count}/{req.rep_goal}. "
-            f"Give ONE short, encouraging spoken sentence in {lang_label} referring specifically to their {limb_en} (never say arm for a leg exercise). No markdown."
+            f"If formStatus is 'incorrect' or 'needs-adjustment' or feedbackCode starts with 'POSTURE_' or 'FORM_', "
+            f"explicitly tell the patient what is wrong with their form/posture AND give one clear, practical tip to improve it "
+            f"(referring specifically to their {limb_en}, never say arm for a leg exercise). "
+            f"Respond in 1 to 2 short spoken sentences in {lang_label}. No markdown."
         )
         text = await _call_gemini(prompt) or ""
 

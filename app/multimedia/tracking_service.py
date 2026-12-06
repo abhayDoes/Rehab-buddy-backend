@@ -14,6 +14,7 @@ from app.domain.exercises import (
     infer_exercise_angle_config,
 )
 from app.multimedia.angle_calculator import calculate_joint_angle
+from app.multimedia.form_evaluator import evaluate_strict_posture
 from app.multimedia.pose_detector import pose_detector
 from app.multimedia.rep_state_machine import RepStateMachine
 from app.schemas import (
@@ -37,6 +38,7 @@ class ActiveTrackingSession:
     is_paused: bool = False
     frame_count: int = 0
     latest_snapshot: Optional[TrackingSnapshot] = None
+    angle_history: List[tuple[float, float]] = field(default_factory=list)
 
 
 class TrackingService:
@@ -195,6 +197,39 @@ class TrackingService:
             height=height,
         )
 
+        now_for_dt = (
+            float(frame_input.timestamp_ms)
+            if frame_input.timestamp_ms is not None
+            else (time.monotonic() * 1000.0)
+        )
+        smoothed_vel: Optional[float] = None
+        if angle_res.is_reliable and angle_res.angle_deg is not None:
+            sess.angle_history.append((now_for_dt, angle_res.angle_deg))
+            cutoff_ms = now_for_dt - 700.0
+            sess.angle_history = [(t, a) for t, a in sess.angle_history if t >= cutoff_ms]
+            anchor = next(
+                ((t, a) for t, a in sess.angle_history if (now_for_dt - t) >= 300.0),
+                None,
+            )
+            if anchor is not None:
+                dt_win = (now_for_dt - anchor[0]) / 1000.0
+                delta_deg = abs(angle_res.angle_deg - anchor[1])
+                if dt_win >= 0.30 and delta_deg >= 45.0:
+                    smoothed_vel = delta_deg / dt_win
+
+        posture_res = (
+            evaluate_strict_posture(
+                landmarks=landmarks,
+                exercise=sess.exercise,
+                angle_deg=angle_res.angle_deg,
+                smoothed_vel_deg_per_sec=smoothed_vel,
+                width=width,
+                height=height,
+            )
+            if angle_res.is_reliable
+            else None
+        )
+
         snapshot = sess.state_machine.update(
             angle_deg=angle_res.angle_deg,
             confidence=angle_res.confidence_score,
@@ -203,6 +238,8 @@ class TrackingService:
             missing_landmarks=angle_res.missing_landmarks,
             now_ms=frame_input.timestamp_ms,
             fps=fps,
+            posture_form_status=posture_res.form_status if posture_res else None,
+            posture_feedback_code=posture_res.feedback_code if posture_res else None,
         )
         sess.latest_snapshot = snapshot
         inference_ms = round((time.perf_counter() - t0) * 1000.0, 2)
