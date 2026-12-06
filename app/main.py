@@ -53,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(tracking.router, prefix=api_prefix)
     app.include_router(coach.router, prefix=api_prefix)
 
+    @app.get("/health", tags=["Health"])
     @app.get("/api/v1/health", tags=["Health"])
     def health_check() -> dict:
         return {

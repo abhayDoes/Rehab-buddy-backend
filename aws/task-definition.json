@@ -1,0 +1,97 @@
+{
+  "family": "rehabbuddy-backend",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "arn:aws:iam::{ACCOUNT_ID}:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::{ACCOUNT_ID}:role/rehabbuddyTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "rehabbuddy-backend",
+      "image": "{ACCOUNT_ID}.dkr.ecr.{REGION}.amazonaws.com/rehabbuddy-backend:latest",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8000,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        {
+          "name": "APP_ENV",
+          "value": "production"
+        },
+        {
+          "name": "DEBUG",
+          "value": "false"
+        },
+        {
+          "name": "API_V1_PREFIX",
+          "value": "/api/v1"
+        },
+        {
+          "name": "MEDIAPIPE_MODEL_PATH",
+          "value": "/app/models/pose_landmarker_lite.task"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:{REGION}:{ACCOUNT_ID}:secret:rehabbuddy/SECRET_KEY"
+        },
+        {
+          "name": "FIREBASE_PROJECT_ID",
+          "valueFrom": "arn:aws:secretsmanager:{REGION}:{ACCOUNT_ID}:secret:rehabbuddy/FIREBASE_PROJECT_ID"
+        },
+        {
+          "name": "FIREBASE_CREDENTIALS_JSON",
+          "valueFrom": "arn:aws:secretsmanager:{REGION}:{ACCOUNT_ID}:secret:rehabbuddy/FIREBASE_CREDENTIALS"
+        },
+        {
+          "name": "GEMINI_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:{REGION}:{ACCOUNT_ID}:secret:rehabbuddy/GEMINI_API_KEY"
+        },
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:{REGION}:{ACCOUNT_ID}:secret:rehabbuddy/DATABASE_URL"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/rehabbuddy-backend",
+          "awslogs-region": "{REGION}",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "healthCheck": {
+        "command": ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 60
+      },
+      "mountPoints": [
+        {
+          "sourceVolume": "efs-storage",
+          "containerPath": "/app/uploads",
+          "readOnly": false
+        }
+      ]
+    }
+  ],
+  "volumes": [
+    {
+      "name": "efs-storage",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "{EFS_ID}",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "{EFS_ACCESS_POINT_ID}",
+          "iam": "ENABLED"
+        }
+      }
+    }
+  ]
+}
