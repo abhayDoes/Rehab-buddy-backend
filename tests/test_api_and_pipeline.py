@@ -668,21 +668,23 @@ def test_strict_posture_evaluation_and_coach_improvement_cue(client: TestClient)
     assert good_res.status_code == 200
     assert good_res.json()["snapshot"]["formStatus"] == "correct"
 
-    # 2. Torso leaning (> 14 deg)
-    lean_res = client.post(
-        f"/api/v1/tracking/sessions/{sid}/frame",
-        json={"landmarks": make_upright_frame(sh_mid_x=0.65, r_sh_y=0.35), "timestampMs": 1500},
-    )
+    # 2. Torso leaning (> 22 deg) persisted for 3 frames
+    for idx in range(3):
+        lean_res = client.post(
+            f"/api/v1/tracking/sessions/{sid}/frame",
+            json={"landmarks": make_upright_frame(sh_mid_x=0.70, r_sh_y=0.35), "timestampMs": 1500 + idx * 100},
+        )
     assert lean_res.status_code == 200
     lean_snap = lean_res.json()["snapshot"]
     assert lean_snap["formStatus"] == "incorrect"
     assert lean_snap["feedbackCode"] == "POSTURE_TORSO_LEAN"
 
-    # 3. Shoulder hike (right shoulder raised significantly)
-    hike_res = client.post(
-        f"/api/v1/tracking/sessions/{sid}/frame",
-        json={"landmarks": make_upright_frame(sh_mid_x=0.5, r_sh_y=0.25), "timestampMs": 2000},
-    )
+    # 3. Shoulder hike (> 0.30 ratio) persisted for 3 frames
+    for idx in range(3):
+        hike_res = client.post(
+            f"/api/v1/tracking/sessions/{sid}/frame",
+            json={"landmarks": make_upright_frame(sh_mid_x=0.5, r_sh_y=0.22), "timestampMs": 2000 + idx * 100},
+        )
     assert hike_res.status_code == 200
     hike_snap = hike_res.json()["snapshot"]
     assert hike_snap["formStatus"] == "incorrect"
@@ -790,6 +792,10 @@ def test_slow_movement_jitter_and_exercise_specific_posture(client: TestClient):
     slr_lms[23] = {"x": 0.45, "y": 0.70, "z": 0.0, "visibility": 0.98}
     slr_lms[25] = {"x": 0.60, "y": 0.50, "z": 0.0, "visibility": 0.98}
     slr_lms[27] = {"x": 0.75, "y": 0.70, "z": 0.0, "visibility": 0.98}  # bent knee (~105 deg)
-    slr_res = client.post(f"/api/v1/tracking/sessions/{slr_sid}/frame", json={"landmarks": slr_lms, "timestampMs": 1000})
+    for idx in range(3):
+        slr_res = client.post(
+            f"/api/v1/tracking/sessions/{slr_sid}/frame",
+            json={"landmarks": slr_lms, "timestampMs": 1000 + idx * 100},
+        )
     assert slr_res.status_code == 200
     assert slr_res.json()["snapshot"]["feedbackCode"] == "POSTURE_KNEE_BENT"

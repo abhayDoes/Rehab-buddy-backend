@@ -90,7 +90,7 @@ def evaluate_strict_posture(
         s_low, s_high = min(exercise.angle.start_range_deg), max(exercise.angle.start_range_deg)
         t_low, t_high = min(exercise.angle.target_range_deg), max(exercise.angle.target_range_deg)
         tol = exercise.angle.tolerance_deg
-        overshoot_margin = 14.0
+        overshoot_margin = 25.0
         # Descending target (e.g. start ~160, target ~60)
         if t_high < s_low and angle_deg < (t_low - tol - overshoot_margin):
             return FormEvaluationResult(
@@ -139,7 +139,7 @@ def evaluate_strict_posture(
         ankle = _visible_lm(landmarks, f"{side_prefix}_ANKLE")
         if hip and knee and ankle:
             knee_ang = angle_at_vertex(hip, knee, ankle, width=width, height=height)
-            if knee_ang is not None and knee_ang < 148.0:
+            if knee_ang is not None and knee_ang < 125.0:
                 return FormEvaluationResult(
                     form_status="needs-adjustment",
                     feedback_code="POSTURE_KNEE_BENT",
@@ -165,7 +165,7 @@ def evaluate_strict_posture(
         is_upright_torso = dy > (0.08 * sy) and dy > dx * 0.6
         if is_upright_torso and not is_squat_or_lunge:
             torso_lean_deg = math.degrees(math.atan2(dx, dy))
-            max_lean = 16.0 if is_lower_limb else 14.0
+            max_lean = 24.0 if is_lower_limb else 22.0
             if torso_lean_deg > max_lean:
                 return FormEvaluationResult(
                     form_status="incorrect",
@@ -180,7 +180,7 @@ def evaluate_strict_posture(
         sh_width = math.hypot((l_sh.x - r_sh.x) * sx, (l_sh.y - r_sh.y) * sy)
         if sh_width > (0.05 * sx):
             sh_tilt_ratio = abs((l_sh.y - r_sh.y) * sy) / sh_width
-            if sh_tilt_ratio > 0.22:
+            if sh_tilt_ratio > 0.30:
                 return FormEvaluationResult(
                     form_status="incorrect",
                     feedback_code="POSTURE_SHOULDER_HIKE",
@@ -194,7 +194,7 @@ def evaluate_strict_posture(
         hip_width = math.hypot((l_hip.x - r_hip.x) * sx, (l_hip.y - r_hip.y) * sy)
         if hip_width > (0.04 * sx):
             hip_tilt_ratio = abs((l_hip.y - r_hip.y) * sy) / hip_width
-            if hip_tilt_ratio > 0.20:
+            if hip_tilt_ratio > 0.28:
                 return FormEvaluationResult(
                     form_status="incorrect",
                     feedback_code="POSTURE_HIP_TILT",
@@ -203,16 +203,15 @@ def evaluate_strict_posture(
                     deviation_deg=None,
                 )
 
-    # Exercise-specific check E: Elbow pinned to ribs for elbow isolation & shoulder external/internal rotation
-    if is_elbow or is_rotation:
+    # Exercise-specific check E: Elbow pinned to ribs for elbow isolation
+    if is_elbow:
         sh = _visible_lm(landmarks, f"{side_prefix}_SHOULDER")
         el = _visible_lm(landmarks, f"{side_prefix}_ELBOW")
         if sh and el:
             upper_arm_len = math.hypot((el.x - sh.x) * sx, (el.y - sh.y) * sy)
             if upper_arm_len > (0.04 * sy):
                 horiz_drift_ratio = abs((el.x - sh.x) * sx) / upper_arm_len
-                drift_limit = 0.50 if is_rotation else 0.55
-                if horiz_drift_ratio > drift_limit:
+                if horiz_drift_ratio > 0.78:
                     return FormEvaluationResult(
                         form_status="needs-adjustment",
                         feedback_code="POSTURE_ELBOW_DRIFT",

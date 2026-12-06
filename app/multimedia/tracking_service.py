@@ -39,6 +39,8 @@ class ActiveTrackingSession:
     frame_count: int = 0
     latest_snapshot: Optional[TrackingSnapshot] = None
     angle_history: List[tuple[float, float]] = field(default_factory=list)
+    consecutive_posture_fault_code: Optional[str] = None
+    consecutive_posture_fault_count: int = 0
 
 
 class TrackingService:
@@ -230,6 +232,22 @@ class TrackingService:
             else None
         )
 
+        if posture_res is not None and posture_res.feedback_code:
+            if sess.consecutive_posture_fault_code == posture_res.feedback_code:
+                sess.consecutive_posture_fault_count += 1
+            else:
+                sess.consecutive_posture_fault_code = posture_res.feedback_code
+                sess.consecutive_posture_fault_count = 1
+        else:
+            sess.consecutive_posture_fault_code = None
+            sess.consecutive_posture_fault_count = 0
+
+        confirmed_posture = (
+            posture_res
+            if posture_res is not None and sess.consecutive_posture_fault_count >= 3
+            else None
+        )
+
         snapshot = sess.state_machine.update(
             angle_deg=angle_res.angle_deg,
             confidence=angle_res.confidence_score,
@@ -238,8 +256,8 @@ class TrackingService:
             missing_landmarks=angle_res.missing_landmarks,
             now_ms=frame_input.timestamp_ms,
             fps=fps,
-            posture_form_status=posture_res.form_status if posture_res else None,
-            posture_feedback_code=posture_res.feedback_code if posture_res else None,
+            posture_form_status=confirmed_posture.form_status if confirmed_posture else None,
+            posture_feedback_code=confirmed_posture.feedback_code if confirmed_posture else None,
         )
         sess.latest_snapshot = snapshot
         inference_ms = round((time.perf_counter() - t0) * 1000.0, 2)
