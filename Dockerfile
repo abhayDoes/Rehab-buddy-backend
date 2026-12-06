@@ -5,10 +5,12 @@ FROM python:3.11-slim as base
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HOME=/home/appuser \
+    XDG_CACHE_HOME=/tmp
 
-# Create app user for security
-RUN groupadd -r appuser && useradd -r -g appuser appuser
+# Create app user with home directory for security & MediaPipe caches
+RUN groupadd -r appuser && useradd -m -r -g appuser appuser
 
 # Install system dependencies (including OpenCV / MediaPipe runtime libs)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -20,6 +22,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsm6 \
     libxext6 \
     libxrender1 \
+    libgomp1 \
+    libegl1 \
+    libgles2 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

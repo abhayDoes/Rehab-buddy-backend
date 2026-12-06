@@ -27,8 +27,15 @@ class PoseDetector:
     def __init__(self) -> None:
         self._landmarker = None
         self._init_attempted = False
+        self._init_error: Optional[str] = None
         self._last_timestamp_ms = 0
         self._lock = threading.Lock()
+
+    def is_ready(self) -> bool:
+        return self._landmarker is not None
+
+    def get_init_error(self) -> Optional[str]:
+        return self._init_error
 
     def _ensure_initialized(self) -> bool:
         if self._landmarker is not None:
@@ -44,10 +51,14 @@ class PoseDetector:
             from mediapipe.tasks.python import vision as mp_vision
 
             if not MODEL_PATH.exists():
-                logger.warning("Pose model not found at %s", MODEL_PATH)
+                self._init_error = f"Pose model not found at {MODEL_PATH}"
+                logger.warning(self._init_error)
                 return False
 
-            base_options = mp_python.BaseOptions(model_asset_path=str(MODEL_PATH))
+            base_options = mp_python.BaseOptions(
+                model_asset_path=str(MODEL_PATH),
+                delegate=mp_python.BaseOptions.Delegate.CPU,
+            )
             options = mp_vision.PoseLandmarkerOptions(
                 base_options=base_options,
                 running_mode=mp_vision.RunningMode.VIDEO,
@@ -58,9 +69,11 @@ class PoseDetector:
             )
             self._landmarker = mp_vision.PoseLandmarker.create_from_options(options)
             self._mp = mp
+            self._init_error = None
             logger.info("Initialized MediaPipe PoseLandmarker (Tasks API) from %s", MODEL_PATH)
             return True
         except Exception as exc:
+            self._init_error = str(exc)
             logger.warning("Failed to initialize MediaPipe PoseLandmarker: %s", exc)
             return False
 
@@ -88,7 +101,7 @@ class PoseDetector:
         self, frame_bgr: np.ndarray
     ) -> Tuple[Optional[List[NormalizedLandmarkSchema]], int, int]:
         height, width = frame_bgr.shape[:2]
-        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        frame_rgb = np.ascontiguousarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
 
         with self._lock:
             if not self._ensure_initialized() or self._landmarker is None:

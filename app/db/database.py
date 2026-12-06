@@ -140,11 +140,38 @@ def init_db(database_url: str | None = None) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_patients_access_code ON patients(access_code) WHERE access_code IS NOT NULL"
         )
 
-        # Seed demo patients only during automated pytest runs
-        if os.environ.get("PYTEST_CURRENT_TEST"):
-            existing_patients = conn.execute("SELECT COUNT(*) AS cnt FROM patients").fetchone()["cnt"]
-            if existing_patients == 0:
-                _seed_demo_data(conn)
+        # Auto-seed demo patients & default exercise library when DB is empty
+        # (ensures Render / fresh deployments have working demo data & video exercises out of the box)
+        existing_patients = conn.execute("SELECT COUNT(*) AS cnt FROM patients").fetchone()["cnt"]
+        if existing_patients == 0:
+            _seed_demo_data(conn)
+
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            existing_exercises = conn.execute("SELECT COUNT(*) AS cnt FROM exercise_library").fetchone()["cnt"]
+            if existing_exercises == 0:
+                _seed_default_exercise_library(conn)
+
+
+def _seed_default_exercise_library(conn: sqlite3.Connection) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    defaults = [
+        ("100", "elbow", "elbow bend and straight", "rep", 10, None, "100_64f113.mp4", "/api/v1/exercises/videos/100_64f113.mp4"),
+        ("101", "hip", "standing hip flexion", "rep", 10, None, "101_557227.mp4", "/api/v1/exercises/videos/101_557227.mp4"),
+        ("102", "shoulder", "shoulder raise", "rep", 10, None, "102_60a5c4.mp4", "/api/v1/exercises/videos/102_60a5c4.mp4"),
+        ("103", "shoulder", "shoulder external rotation", "rep", 10, None, "103_baf1fa.mp4", "/api/v1/exercises/videos/103_baf1fa.mp4"),
+        ("104", "shoulder", "shoulder side raise", "rep", 10, None, "104_64aff5.mp4", "/api/v1/exercises/videos/104_64aff5.mp4"),
+        ("105", "shoulder", "pendulum swing", "rep", 10, None, "105_ef4868.mp4", "/api/v1/exercises/videos/105_ef4868.mp4"),
+        ("106", "knee", "straight leg raise (lying)", "rep", 10, None, "106_19cbe3.mp4", "/api/v1/exercises/videos/106_19cbe3.mp4"),
+    ]
+    for ex_id, body_part, name, mode, rep_goal, hold_sec, fname, url in defaults:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO exercise_library (
+                exercise_id, body_part, name, mode, rep_goal, hold_seconds, video_filename, video_url, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (ex_id, body_part, name, mode, rep_goal, hold_sec, fname, url, now),
+        )
 
 
 def _seed_demo_data(conn: sqlite3.Connection) -> None:

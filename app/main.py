@@ -17,6 +17,7 @@ from app.routers import auth, coach, doctor, exercises, patient, tracking
 async def lifespan(_app: FastAPI):
     init_db()
     init_firebase()
+    pose_detector._ensure_initialized()
     yield
     pose_detector.close()
 
@@ -57,6 +58,8 @@ def create_app() -> FastAPI:
             "service": settings.app_name,
             "env": settings.app_env,
             "firebaseConfigured": is_firebase_configured(),
+            "poseDetectorReady": pose_detector.is_ready(),
+            "poseError": pose_detector.get_init_error(),
         }
 
     @app.get("/admin/exercises", response_class=HTMLResponse, include_in_schema=False)
