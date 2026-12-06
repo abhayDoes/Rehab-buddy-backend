@@ -10,17 +10,25 @@ ENV PYTHONUNBUFFERED=1 \
 # Create app user for security
 RUN groupadd -r appuser && useradd -r -g appuser appuser
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
+# Install system dependencies (including OpenCV / MediaPipe runtime libs)
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     libpq-dev \
+    libgl1 \
+    libglib2.0-0 \
+    libxcb1 \
+    libsm6 \
+    libxext6 \
+    libxrender1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Install Python dependencies
+# Install Python dependencies (force headless OpenCV so no GUI/X11 libs are required)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && (pip uninstall -y opencv-contrib-python opencv-python || true) \
+    && pip install --no-cache-dir --force-reinstall "opencv-python-headless>=4.10.0.84"
 
 # Copy application code
 COPY --chown=appuser:appuser . .
@@ -37,7 +45,7 @@ EXPOSE 8000
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8000/api/v1/health || exit 1
 
-# Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+# Run with 1 worker so in-memory WebSocket/HTTP tracking sessions stay in one process
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
